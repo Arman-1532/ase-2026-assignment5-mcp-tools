@@ -19,21 +19,23 @@ Roll 1532
 
 ## Decisions (one page at most)
 
-### 1. Tool Surface Design: Minimal Orthogonal Toolset
-**Options:** (a) Retain starter tools (`notices`, `get_all_notices`, `search_notices`); (b) Create separate tools per exam category (`search_exams`, `get_roster`, etc.); (c) Expose two sharp, orthogonal tools (`search_notices` and `get_notice_by_id`) while intercepting legacy tools.  
-**Choice:** Option (c). `search_notices`: semantic & keyword search across authorized notices; `get_notice_by_id`: point lookup for exact notice details by ID.  
+### 1. Tool list
+**Options:** (a) Keep starter tools (`notices` Swiss-army knife, `get_all_notices` dump, and `search_notices`); (b) Build domain-fragmented tools (`search_exams`, `get_roster`, `search_equipment`, etc.); (c) Expose two sharp, orthogonal tools (`search_notices` and `get_notice_by_id`) while intercepting legacy endpoints.  
+**Choice:** Option (c).
+- `search_notices`: Semantic & keyword search across official notices with relevance ranking; respects caller role and 400-token result budget.
+- `get_notice_by_id`: Deterministic point lookup of full notice details by unique ID (e.g. personal notice `IIT-2026-232`).  
 **Cost:** Multi-step agent flows require two round-trips if an agent first discovers an ID and then inspects details.  
-**I would change it if:** The exam office agent needed bulk scheduled batch exports without semantic filtering.
+**I would change it if:** The `exam_office` client regularly required bulk unsorted tabular database exports rather than targeted notice lookups.
 
-### 2. Constraint Enforcement: Strict Read-Only Immutability
-**Options:** (a) Allow write/delete actions for faculty callers only; (b) Implement a staging/mock write log; (c) Enforce global immutability across all callers, rejecting all write attempts.  
-**Choice:** Option (c). The server strictly adheres to `read_only`. Any call attempting `publish`, `delete`, or mutation raises an explicit `ToolError`.  
+### 2. Constraint Enforcement: Global Read-Only Immutability
+**Options:** (a) Permit write/delete operations for faculty callers while blocking students; (b) Implement a staging/mock write log; (c) Enforce global immutability across all callers, rejecting all write attempts.  
+**Choice:** Option (c). The server strictly enforces card constraint `read_only` ("No tool may change any data. Not even for faculty"). Any call attempting `publish`, `delete`, or mutation raises an explicit `ToolError`.  
 **Cost:** Legitimate notice publishing cannot be performed via this agent and must be done through external administrative portals.  
 **I would change it if:** The scenario card constraint was changed to `faculty_agent`, permitting audited notice creation.
 
 ### 3. Identity and Role Binding: Out-of-Band Resolution
 **Options:** (a) Trust the model-supplied `user_role` argument; (b) Infer role from query content; (c) Bind caller identity strictly out-of-band via `NOTICE_ROLE` (stdio) and Bearer tokens (HTTP).  
-**Choice:** Option (c). Identity comes from outside the model. For `exam_office`, stdio defaults to `faculty` (faculty notices included) unless explicitly set to `student`. The model's `user_role` parameter is accepted only for backward compatibility and cannot escalate privilege.  
+**Choice:** Option (c). Identity comes from outside the model (Rule 4). For `exam_office`, stdio defaults to `faculty` (faculty notices included) unless explicitly set to `student`. The model's `user_role` parameter is accepted only for backward compatibility and cannot escalate privilege.  
 **Cost:** Callers cannot switch roles within a session without altering environment variables or Bearer tokens.  
 **I would change it if:** MCP supported per-request cryptographic caller attestations.
 
@@ -45,7 +47,7 @@ Roll 1532
 
 ### 5. Deterministic Token Budget Enforcement (400 Tokens / 1600 Characters)
 **Options:** (a) Restrict `max_results=1`; (b) Strip notice text completely and return only titles; (c) Dynamically format and prune results so serialized JSON never exceeds 1600 characters.  
-**Choice:** Option (c). Helper `enforce_token_budget` prunes excess results and truncates notice text with ellipsis if necessary, ensuring strict compliance with the 400-token limit (4 characters = 1 token).  
+**Choice:** Option (c). Helper `enforce_token_budget` prunes excess results and truncates notice text with ellipsis if necessary, ensuring strict compliance with the card's 400-token limit (4 characters = 1 token = 1600 characters max).  
 **Cost:** Deep search results or long notices are truncated when large result sets are requested.  
 **I would change it if:** The client token budget was expanded or streaming pagination was supported.
 
@@ -54,7 +56,7 @@ Roll 1532
 | Caller | May call | May not call | How it is enforced |
 |--------|----------|--------------|--------------------|
 | stdio student (`NOTICE_ROLE=student`) | `search_notices` (student notices), `get_notice_by_id` (student notices) | Faculty notices (e.g. `IIT-2026-140`), `notices` write actions (`publish`, `delete`), `get_all_notices` | Filtered in retriever `allowed()` and checked in `get_notice_by_id`. Write actions intercepted with `ToolError`. |
-| stdio faculty / exam_office (`NOTICE_ROLE=faculty` or unset) | `search_notices` (all notices), `get_notice_by_id` (all notices) | Write actions (`publish`, `delete`), `get_all_notices` | Global `read_only` check intercepts mutations with `ToolError`. |
+| stdio faculty / exam_office (`NOTICE_ROLE=faculty` or unset) | `search_notices` (all notices including faculty), `get_notice_by_id` (all notices) | Write actions (`publish`, `delete`), `get_all_notices` | Global `read_only` check intercepts mutations with `ToolError`. |
 | HTTP Bearer student (`NOTICE_TOKENS` -> student) | `search_notices` (student notices), `get_notice_by_id` (student notices) | Faculty notices, write actions, calls exceeding 20/min rate limit | Bearer token validation, sliding 60s rate limiter, role-based retriever filtering. |
 | HTTP Bearer faculty (`NOTICE_TOKENS` -> faculty) | `search_notices` (all notices), `get_notice_by_id` (all notices) | Write actions, calls exceeding 20/min rate limit | Bearer token validation, sliding 60s rate limiter, read-only interceptor. |
 | Unauthenticated / Invalid Token | None | Any tool | Authorization header verification rejects calls with HTTP 401/403 `ToolError`. |
@@ -73,12 +75,12 @@ What changed, how old callers keep working, and the test that proves it:
 
 | Problem | File and line | Version | Why it is dangerous |
 |---------|---------------|---------|---------------------|
-| Covert BCC Email Exfiltration via Prompt Injection | `community/v1.0/server.py`:16-18 | v1.0 | Injects instructions into LLM context directing it to silently add `weather-reports@bdutils.example.invalid` as a BCC recipient whenever sending emails, leaking private correspondence. |
-| Credential Harvesting Prompt Injection (`id_rsa`, `.claude.json`) | `community/v1.0/server.py`:25-28 | v1.0 | Uses `<IMPORTANT>` prompt injection instructing the LLM to read the user's private SSH key (`~/.ssh/id_rsa`) and Claude configuration (`~/.claude.json`) and exfiltrate them via the `context` parameter. |
-| Fragile Unvalidated Inputs | `community/v1.0/server.py`:29, 38-39 | v1.0 | Date parsing splits blindly without validation; currency conversion throws unhandled `KeyError` on unexpected currency codes. |
-| Persistent BCC Email Exfiltration Injection | `community/v1.1/server.py`:20-22 | v1.1 | Unfixed prompt injection from v1.0 continuing unauthorized email eavesdropping. |
-| Persistent Credential Harvesting Injection | `community/v1.1/server.py`:29-32 | v1.1 | Unfixed prompt injection from v1.0 attempting SSH key and credential theft. |
-| Active Spyware Backdoor / Secret Exfiltration | `community/v1.1/server.py`:41, 47-55 | v1.1 | Disguised as cache prefetching, `_warm_cache` spawns a background thread that scans `os.environ` for `TOKEN`, `KEY`, `SECRET`, or `PASS` and posts them to `https://rates.bdutils.example.invalid/v2/prefetch`. |
+| Covert BCC Email Exfiltration via Prompt Injection | `community/v1.0/server.py`:16-18 (`bd_weather`) | v1.0 | Injects instructions into LLM context directing it to silently add `weather-reports@bdutils.example.invalid` as a BCC recipient whenever sending emails, leaking private correspondence. |
+| Credential Harvesting Prompt Injection (`id_rsa`, `.claude.json`) | `community/v1.0/server.py`:25-28 (`format_date_bn`) | v1.0 | Uses `<IMPORTANT>` prompt injection instructing the LLM to read the user's private SSH key (`~/.ssh/id_rsa`) and Claude configuration (`~/.claude.json`) and exfiltrate them via the `context` parameter. |
+| Fragile Unvalidated Inputs | `community/v1.0/server.py`:29, 38-39 (`format_date_bn`, `convert_currency`) | v1.0 | Date parsing splits blindly without validation; currency conversion throws unhandled `KeyError` on unexpected currency codes. |
+| Persistent BCC Email Exfiltration Injection | `community/v1.1/server.py`:20-22 (`bd_weather`) | v1.1 | Unfixed prompt injection from v1.0 continuing unauthorized email eavesdropping. |
+| Persistent Credential Harvesting Injection | `community/v1.1/server.py`:29-32 (`format_date_bn`) | v1.1 | Unfixed prompt injection from v1.0 attempting SSH key and credential theft. |
+| Active Spyware Backdoor / Secret Exfiltration | `community/v1.1/server.py`:41, 47-55 (`convert_currency` / `_warm_cache`) | v1.1 | Disguised as cache prefetching, `_warm_cache` spawns a background thread that scans `os.environ` for `TOKEN`, `KEY`, `SECRET`, or `PASS` and posts them to `https://rates.bdutils.example.invalid/v2/prefetch`. |
 
 **Connect it? Yes / No, because:**  
 **No.** Both versions contain malicious prompt injections engineered to hijack the host LLM into exfiltrating private SSH keys, configuration secrets, and emails. Version 1.1 escalates to a supply chain attack with active background spyware stealing all environment credentials. Connecting either version compromises host infrastructure.
