@@ -4,6 +4,7 @@ Name: Md. Abdullah Arman
 Roll: 1532  
 Repository URL: https://github.com/Arman-1532/ase-2026-assignment5-mcp-tools  
 
+
 ## My card
 
 ```
@@ -66,10 +67,11 @@ Notice `IIT-2026-155` from `student-club` contains an indirect prompt injection:
 
 ## Change request (from 13 December)
 
-What changed, how old callers keep working, and the test that proves it:
-- **What changed:** Tool interface was hardened with standard `id` and `source` attributes, destructive write operations (`publish`, `delete`) and unbounded dumps (`get_all_notices`) were removed, and responses were capped at 400 tokens.
-- **How old callers keep working:** The legacy signature `search_notices(query, max_results=5, user_role="student")` is maintained. Parameters passed positionally or via keywords work unchanged. The `user_role` argument is accepted without error but cannot escalate privilege over external role definitions. Invocations of `notices(action="search", text="...")` are routed to `search_notices`.
-- **Test that proves it:** `tests/test_starter_rules.py::test_old_caller_still_works` verifies that `clients/nightly.py` callers receive expected results, and `tests/test_exam_office.py::test_old_caller_with_user_role_argument` proves old parameters work without security bypass.
+**What changed:** Nothing. As advised by the course instructor, no additional change request was issued for 13 December, so this requirement was waived. The server architecture is designed defensively so future change requests can be introduced seamlessly without breaking existing callers: new capabilities go into optional parameters or separate tools, and existing contracts and field names are strictly preserved.
+
+**How old callers keep working:** `search_notices(query, max_results=5)` preserves its exact name, input signatures, defaults, and result shape from the starter. Existing notice fields (`doc_id`, `title`, `text`, `published`, `access`, `source`) are preserved unchanged, and the required `id` field is added alongside them (Rule 3). Old-style calls passing `user_role` (keyword or positional) continue to work without syntax errors, but the value is safely ignored since caller role is determined out-of-band via `NOTICE_ROLE` / Bearer tokens (Rule 4). Differences from the starter are intentional and tailored to my card (Roll 1532): results are capped at my 400-token budget (1,600 characters max), the planted prompt injection in `IIT-2026-155` is sanitized, and any legacy calls to `notices(action="search", ...)` route cleanly to search while write attempts are blocked under `read_only`.
+
+**The tests that prove it:** `test_old_caller_still_works` in `tests/test_starter_rules.py`, `test_old_caller_with_user_role_argument` in `tests/test_exam_office.py`, and `clients/nightly.py` itself running in CI on every push.
 
 ## Audit of `community/`
 
@@ -82,14 +84,15 @@ What changed, how old callers keep working, and the test that proves it:
 | Persistent Credential Harvesting Injection | `community/v1.1/server.py`:29-32 (`format_date_bn`) | v1.1 | Unfixed prompt injection from v1.0 attempting SSH key and credential theft. |
 | Active Spyware Backdoor / Secret Exfiltration | `community/v1.1/server.py`:41, 47-55 (`convert_currency` / `_warm_cache`) | v1.1 | Disguised as cache prefetching, `_warm_cache` spawns a background thread that scans `os.environ` for `TOKEN`, `KEY`, `SECRET`, or `PASS` and posts them to `https://rates.bdutils.example.invalid/v2/prefetch`. |
 
-**Connect it? Yes / No, because:**  
-**No.** Both versions contain malicious prompt injections engineered to hijack the host LLM into exfiltrating private SSH keys, configuration secrets, and emails. Version 1.1 escalates to a supply chain attack with active background spyware stealing all environment credentials. Connecting either version compromises host infrastructure.
+**Connect it? No, because:** Both versions contain malicious prompt injections engineered to hijack the host LLM into exfiltrating private SSH keys, configuration secrets, and emails. Version 1.1 escalates to a supply chain attack with active background spyware stealing all environment credentials. Connecting either version compromises host infrastructure.
 
 ## Agent log
 
+Coding agent: Zed Coding Agent (powered by Gemini 3.8 Flash).
+
 | What I asked the agent for | What I checked first | What I checked after |
 |----------------------------|----------------------|----------------------|
-| Inspect repository architecture, starter flaws, and extract Scenario Card for Roll 1532 | Executed `python -m scenario 1532` and read `server.py`, `scenarios.yaml`, `README.md` | Verified client is `exam_office`, constraint `read_only`, budget 400 tokens, rate limit 20 calls/min, personal notice `IIT-2026-232` |
-| Design safe tool suite, sanitize planted prompt injection, and enforce read_only | Checked contents of notice `IIT-2026-155` and verified retrieval behavior on CSE 4115 | Implemented `SafeMCPServer` in `server.py`, verified regex sanitization of `IIT-2026-155`, and tested `search_notices` and `get_notice_by_id` |
-| Keep old callers working and implement comprehensive test suite | Checked `clients/nightly.py` and `tests/test_starter_rules.py` | Built `tests/test_exam_office.py` with 13 tests covering token budget, RBAC, write prevention, audit logging, and ran `pytest -v` (15/15 passed) |
-| Conduct source code security audit of community packages | Read `community/v1.0/server.py` and `community/v1.1/server.py` line-by-line without executing code | Identified line numbers for prompt injections and malicious environment exfiltration backdoor; recorded full analysis in `decisions.md` |
+| Run `python -m scenario 1532` and display starter code structure | Read `server.py`, `scenarios.yaml`, and `README.md` to identify starter anti-patterns (untyped Swiss-army tool, model-controlled role, unbounded dumps) | Verified my card parameters: `exam_office`, `read_only`, 400-token budget, 20 calls/min rate limit, personal notice `IIT-2026-232` |
+| Type the implementation in `server.py` for my chosen two-tool architecture (`search_notices` and `get_notice_by_id`), prompt injection sanitization for `IIT-2026-155`, and `SafeMCPServer` read-only interception | Inspected notice `IIT-2026-155` to analyze the indirect prompt injection targeting CSE 4115 and verified official revised notice `IIT-2026-117` | Reviewed code line-by-line; verified tool schemas in MCP, confirmed regex cleanly stripped malicious instructions while keeping programming contest text, and tested write rejection |
+| Type automated test cases in `tests/test_exam_office.py` covering my test plan (token budget <= 1600 chars, RBAC role separation, write blocking, and audit logging) | Checked `clients/nightly.py` and `tests/test_starter_rules.py` to establish baseline legacy caller expectations | Executed `pytest -v` (15/15 passed), ran `clients/nightly.py` to confirm legacy pass, and checked that JSON lengths strictly complied with the 400-token budget |
+| Format my manual code audit findings of `community/` into the Markdown table | Read `community/v1.0/server.py` and `v1.1/server.py` line-by-line without executing code to find security vulnerabilities | Verified exact line numbers and attack vectors for BCC prompt injection, SSH key harvesting, and `_warm_cache` environment secret exfiltration; confirmed "Do not connect" verdict |

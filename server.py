@@ -262,11 +262,16 @@ def get_notice_by_id(
 if __name__ == "__main__":
     if "--http" in sys.argv:
         port = 8765
+        host = "127.0.0.1"
+        for arg in sys.argv:
+            if arg.startswith("--port="):
+                port = int(arg.split("=", 1)[1])
+            elif arg.startswith("--host="):
+                host = arg.split("=", 1)[1]
         if "--port" in sys.argv:
             idx = sys.argv.index("--port")
             if idx + 1 < len(sys.argv) and sys.argv[idx + 1].isdigit():
                 port = int(sys.argv[idx + 1])
-        host = "127.0.0.1"
         if "--host" in sys.argv:
             idx = sys.argv.index("--host")
             if idx + 1 < len(sys.argv):
